@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Warung Tengah Malam — Serve 12 orders before closing</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #14102a;
+    font-family: 'Trebuchet MS', 'Segoe UI', Verdana, sans-serif; color: #fff; }
+  #game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* ---- top bar: timer + skor ---- */
+  #hud-top { position: absolute; top: 0; left: 0; right: 0; display: flex;
+    justify-content: space-between; align-items: center; padding: 10px 16px;
+    background: linear-gradient(180deg, rgba(10,12,24,.85), rgba(10,12,24,0));
+    pointer-events: none; z-index: 5; }
+  #hud-top .brand { font-size: 20px; font-weight: 800; letter-spacing: 1px; color: #ffb347; }
+  #hud-timer { font-size: 30px; font-weight: 900; background: #1c2b45; border: 2px solid #ffb347;
+    border-radius: 10px; padding: 2px 14px; color: #fff; }
+  #hud-timer.low { color: #ff5b5b; border-color: #ff5b5b; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .55; } }
+  #hud-stats { display: flex; gap: 10px; font-size: 18px; font-weight: 700; }
+  #hud-stats span { background: rgba(28,43,69,.9); border-radius: 8px; padding: 4px 10px; }
+  #hud-streak.hot { background: #ff5b5b; color: #fff; }
+  #hud-streak.warm { background: #ff8c42; color: #fff; }
+  /* ---- order board (kiri) ---- */
+  #orders { position: absolute; top: 74px; left: 14px; width: 232px; z-index: 5;
+    display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+  #orders::before { content: 'ORDER BOARD'; display: block; font-size: 13px;
+    font-weight: 800; letter-spacing: 1px; color: #ffd23f; margin-bottom: 2px; white-space: nowrap;
+    background: rgba(20,14,8,.88); border: 1px solid #d98a3d; border-radius: 6px;
+    padding: 3px 8px; width: max-content; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+  .order-card { background: rgba(43,28,18,.92); border: 2px solid #d98a3d; border-radius: 10px;
+    padding: 8px 10px; box-shadow: 0 4px 14px rgba(0,0,0,.45); }
+  .order-card.low { border-color: #ff5b5b; }
+  .order-name { font-size: 17px; font-weight: 800; }
+  .order-ings { margin: 6px 0; display: flex; gap: 6px; }
+  .ing-dot { width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
+    align-items: center; justify-content: center; font-size: 17px;
+    border: 2px solid rgba(255,255,255,.65); }
+  .patience { height: 8px; background: #0a0f1e; border-radius: 4px; overflow: hidden; }
+  .patience-fill { height: 100%; background: #57cc7a; border-radius: 4px; }
+  .patience-fill.low { background: #ff5b5b; }
+  /* ---- plate bar (bawah tengah) ---- */
+  #plate-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 12px; z-index: 5;
+    background: rgba(43,28,18,.92); border: 2px solid #ffb347; border-radius: 14px; padding: 10px 14px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+  #plate-bar .plate-title { font-size: 13px; font-weight: 800; color: #ffd23f; letter-spacing: 1px; }
+  #plate-slots { display: flex; gap: 8px; }
+  .plate-slot { width: 40px; height: 40px; border-radius: 50%; border: 2px dashed #5b6b8c;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 22px; }
+  .plate-slot.full { border-style: solid; border-color: #fff; }
+  #serve-btn { font-size: 17px; font-weight: 900; border: none; border-radius: 10px;
+    padding: 10px 16px; background: #3d5a80; color: #cfd8ea; cursor: pointer; min-width: 190px; }
+  #serve-btn.serve-ready { background: #ff8c42; color: #fff; animation: pulse 0.9s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.05); } }
+  /* ---- toast ---- */
+  #toast { position: absolute; top: 76px; left: 50%; transform: translateX(-50%);
+    font-size: 19px; font-weight: 800; padding: 8px 18px; border-radius: 10px;
+    background: rgba(43,28,18,.95); border: 2px solid #57cc7a; opacity: 0; z-index: 6;
+    transition: opacity .2s; pointer-events: none; white-space: nowrap; }
+  #toast.show { opacity: 1; }
+  #toast.bad { border-color: #ff5b5b; }
+  /* ---- label mangkuk (diproyeksikan dari 3D) ---- */
+  #bowl-labels { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+  .bowl-label { position: absolute; left: 0; top: 0; font-size: 13px; font-weight: 700;
+    background: rgba(30,18,8,.9); border: 1px solid #ffb347; border-radius: 6px;
+    padding: 2px 7px; white-space: nowrap; }
+  /* ---- label karakter (koki + pelanggan, diproyeksikan dari 3D) ---- */
+  #char-labels { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+  .char-label { position: absolute; left: 0; top: 0; font-size: 14px; font-weight: 800;
+    color: #ffd23f; text-shadow: 0 2px 4px rgba(0,0,0,.9); white-space: nowrap; }
+  .char-label.chef { color: #ffb347; font-size: 15px; }
+  /* ---- spanduk payoff: hidangan siap + kombo ----
+     v4: PINDAH KE BAWAH (di atas plate bar) — posisi lama top:118px
+     menutupi wajah Mbak Sari di cover. Di bawah, spanduk jadi caption
+     tombol SAJIKAN dan tidak menutupi wajah siapa pun. */
+  #payoff-banner { position: absolute; top: auto; bottom: 96px; left: 50%; transform: translateX(-50%);
+    display: none; font-size: 19px; font-weight: 900; letter-spacing: .5px; z-index: 6;
+    background: linear-gradient(90deg, #ff8c42, #ffb347); color: #fff;
+    border: 2px solid #fff; border-radius: 12px; padding: 8px 20px; white-space: nowrap;
+    box-shadow: 0 6px 22px rgba(255,140,50,.55); pointer-events: none;
+    animation: pulse 0.9s ease-in-out infinite; }
+  /* ---- layar title & end ---- */
+  .screen { position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; z-index: 10;
+    background: linear-gradient(180deg, rgba(26,12,4,.55), rgba(26,12,4,.82)); }
+  .screen h1 { font-size: 54px; color: #ffc95e; letter-spacing: 2px;
+    text-shadow: 0 3px 0 #7a3b06, 0 6px 24px rgba(255,140,50,.55), 0 6px 18px rgba(0,0,0,.6); }
+  .screen h2 { font-size: 21px; color: #ffd23f; margin: 12px 0 6px; font-weight: 700; }
+  .screen p { font-size: 16px; color: #e8ecf5; max-width: 560px; line-height: 1.55; }
+  .screen .keys { margin-top: 16px; font-size: 15px; background: rgba(28,43,69,.95);
+    border: 1px solid #3d5a80; border-radius: 10px; padding: 10px 18px; line-height: 1.7; }
+  .screen .big-btn { margin-top: 22px; font-size: 22px; font-weight: 900; color: #fff;
+    background: #ff8c42; border: none; border-radius: 12px; padding: 14px 34px; cursor: pointer; }
+  #end-screen h1 { color: #57cc7a; }
+  .end-stats { display: flex; gap: 18px; margin-top: 18px; }
+  .end-stats div { background: rgba(28,43,69,.95); border-radius: 10px; padding: 12px 20px; }
+  .end-stats b { display: block; font-size: 30px; color: #ffd23f; }
+  .end-stats span { font-size: 13px; letter-spacing: 1px; color: #cfd8ea; }
+  #selftest-result { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game-canvas" width="1280" height="800"></canvas>
+<div id="bowl-labels"></div>
+<div id="char-labels"></div>
+<div id="payoff-banner"></div>
+
+<div id="hud-top">
+  <div class="brand">🌙 WARUNG TENGAH MALAM</div>
+  <div id="hud-timer">⏱ 03:00</div>
+  <div id="hud-stats">
+    <span id="hud-score">⭐ 0</span>
+    <span id="hud-coins">🪙 0</span>
+    <span id="hud-streak">🔥 —</span>
+  </div>
+</div>
+
+<div id="orders"></div>
+<div id="toast"></div>
+
+<div id="plate-bar">
+  <span class="plate-title">🍽 PIRING</span>
+  <div id="plate-slots"></div>
+  <button id="serve-btn">PIRING KOSONG</button>
+</div>
+
+<div id="title-screen" class="screen">
+  <h1>🌙 WARUNG<br>TENGAH MALAM</h1>
+  <h2>5 resep • 9 bahan • 12 pesanan — 3 menit, streaks multiply tips!</h2>
+  <p><b>Pendekar Wajan</b> memasak untuk 3 pelanggan tetap — Pak RT, Mbak Sari,
+     Bang Jago. Klik mangkuk untuk merakit hidangan (3 bahan = 1 resep), lalu
+     klik piring untuk menyajikan. Pesanan yang kelamaan menunggu akan kabur
+     dan memutus kombo. Kombo 3x = tips x2, kombo 5x = tips x3.</p>
+  <div class="keys">🖱 Klik mangkuk / piring &nbsp;•&nbsp; ⌨️ 1–9 pilih bahan, Space sajikan, R main lagi<br>
+     🍛 NASI GORENG: Nasi+Telur+Kecap &nbsp;•&nbsp; 🍜 MIE AYAM: Mie+Ayam+Telur<br>
+     🍢 SATE AYAM: Ayam+Kacang+Nasi &nbsp;•&nbsp; 🥤 ES TEH: Teh+Es+Gula<br>
+     🍝 MIE GORENG: Mie+Kacang+Kecap</div>
+  <button class="big-btn" onclick="document.getElementById('game-canvas').click()">▶ MULAI SHIFT</button>
+</div>
+
+<div id="end-screen" class="screen" style="display:none">
+  <h1>🌅 WARUNG TUTUP</h1>
+  <h2>Shift selesai! Ini hasil kerja malammu:</h2>
+  <div class="end-stats">
+    <div><b id="end-score">0</b><span>SKOR</span></div>
+    <div><b id="end-served">0 / 12</b><span>PESANAN</span></div>
+    <div><b id="end-streak">x0</b><span>KOMBO TERBAIK</span></div>
+  </div>
+  <button class="big-btn" onclick="location.reload()">↻ MAIN LAGI (R)</button>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="src/config.js"></script>
+<script src="src/world.js"></script>
+<script src="src/render.js"></script>
+<script src="src/input.js"></script>
+<script src="src/shots.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
